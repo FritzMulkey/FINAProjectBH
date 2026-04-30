@@ -337,16 +337,15 @@ with st.sidebar:
     reset_clicked = st.button("🔁  RESET TO LIVE DEFAULTS", use_container_width=True)
     st.markdown("---")
 
-    st.markdown("##### 📡 VALUATION ASSUMPTIONS")
-    with st.expander("ℹ️ What are these?", expanded=False):
+    with st.expander("ℹ️ What are these inputs?", expanded=False):
         st.markdown("""
-**WACC** — Weighted Average Cost of Capital. Discount rate for future cash flows.
+**Projection Years** — How many years of explicit forecasting before terminal value.
 **Revenue Growth** — Expected annual revenue growth rate.
 **EBIT Margin** — Operating profit as % of revenue.
 **Tax Rate** — Corporate tax rate (~21% US federal).
-**Reinvestment Rate** — % of profits reinvested to fund growth.
+**Reinvestment Rate** — % of NOPAT reinvested to fund growth.
+**WACC** — Weighted Average Cost of Capital. Discount rate for future cash flows.
 **Terminal Growth** — Long-run perpetual growth rate (≤ GDP ~2.5%).
-**Projection Years** — Years of explicit forecasting before terminal value.
         """)
 
     # ── param_input ──
@@ -365,7 +364,6 @@ with st.sidebar:
         st.markdown(f"**{label}**")
 
         if is_pro:
-            # Number input without a key — reads current slider value, detects typing
             num_val = st.session_state[key]
             if is_int:
                 typed = int(st.number_input(
@@ -378,14 +376,11 @@ with st.sidebar:
                     value=float(num_val), step=float(step), format="%.2f",
                     label_visibility="collapsed"
                 ))
-            # If user typed a new number, update session state then rerun so slider moves
             if abs(float(typed) - float(st.session_state[key])) > 0.0001:
                 st.session_state._apply_now = {k: st.session_state[k] for k in PARAM_KEYS}
                 st.session_state._apply_now[key] = typed
                 st.rerun()
 
-        # Slider key = data key. Value already set in session_state above.
-        # Streamlit reads ss[key] to position the slider. ✅
         if is_int:
             st.slider("", min_value=int(min_val), max_value=int(max_val),
                       step=int(step), key=key, label_visibility="collapsed")
@@ -393,7 +388,6 @@ with st.sidebar:
             st.slider("", min_value=float(min_val), max_value=float(max_val),
                       step=float(step), key=key, label_visibility="collapsed")
 
-        # Live note + indicator dot
         final_val = float(st.session_state[key])
         if live_val is not None and lock_values:
             diff = final_val - live_val
@@ -410,20 +404,21 @@ with st.sidebar:
     # Get live defaults for indicator dots
     ld = st.session_state.live_defaults or {}
 
-    growth_rate_pct     = param_input("📈 Revenue Growth Rate (%)", "growth_rate_pct",
-                                      -20.0, 150.0, 0.5,
-                                      live_val=ld.get("growth_rate_pct"))
-    wacc_pct            = param_input("💰 WACC (%)", "wacc_pct",
-                                      1.0, 40.0, 0.5,
-                                      live_val=ld.get("wacc_pct"))
-    terminal_growth_pct = param_input("🌍 Terminal Growth Rate (%)", "terminal_growth_pct",
-                                      -5.0, 5.0, 0.25,
-                                      live_val=ld.get("terminal_growth_pct"))
+    # ── GROUP 1: Projection Settings ──
+    st.markdown("##### 📅 PROJECTION SETTINGS")
+    st.markdown("<div style='font-size:0.68rem;color:#8ab4cc;margin-bottom:6px;'>Time horizon of your forecast</div>", unsafe_allow_html=True)
     projection_years    = param_input("📅 Projection Years", "projection_years",
                                       1, 20, 1, is_int=True,
                                       live_val=ld.get("projection_years"))
+    growth_rate_pct     = param_input("📈 Revenue Growth Rate (%)", "growth_rate_pct",
+                                      -20.0, 150.0, 0.5,
+                                      live_val=ld.get("growth_rate_pct"))
+
     st.markdown("---")
-    st.markdown("##### 🔬 MARGIN ASSUMPTIONS")
+
+    # ── GROUP 2: Profitability Assumptions ──
+    st.markdown("##### 💰 PROFITABILITY ASSUMPTIONS")
+    st.markdown("<div style='font-size:0.68rem;color:#8ab4cc;margin-bottom:6px;'>Income statement flow: Margin → Tax → Reinvestment → FCF</div>", unsafe_allow_html=True)
     ebit_margin_pct     = param_input("🏭 EBIT Margin (%)", "ebit_margin_pct",
                                       -50.0, 80.0, 0.5,
                                       live_val=ld.get("ebit_margin_pct"))
@@ -433,6 +428,18 @@ with st.sidebar:
     reinvest_rate_pct   = param_input("🔁 Reinvestment Rate (%)", "reinvest_rate_pct",
                                       0.0, 150.0, 5.0,
                                       live_val=ld.get("reinvest_rate_pct"))
+
+    st.markdown("---")
+
+    # ── GROUP 3: Discount & Terminal Assumptions ──
+    st.markdown("##### 📉 DISCOUNT & TERMINAL")
+    st.markdown("<div style='font-size:0.68rem;color:#8ab4cc;margin-bottom:6px;'>How future cash flows are valued today</div>", unsafe_allow_html=True)
+    wacc_pct            = param_input("💰 WACC (%)", "wacc_pct",
+                                      1.0, 40.0, 0.5,
+                                      live_val=ld.get("wacc_pct"))
+    terminal_growth_pct = param_input("🌍 Terminal Growth Rate (%)", "terminal_growth_pct",
+                                      -5.0, 5.0, 0.25,
+                                      live_val=ld.get("terminal_growth_pct"))
 
     if is_pro:
         st.markdown("---")
@@ -538,21 +545,37 @@ if reset_clicked:
         st.session_state._apply_now = ld2
         st.rerun()
 
-if st.session_state.pending_reset:
-    company_name_tmp = safe_get(info,"longName","shortName",default=ticker_input)
-    st.warning(f"⚠️ You have values locked. Reset to **{company_name_tmp} ({ticker_input})** live defaults? Your custom values will be lost.")
-    rc1, rc2 = st.columns(2)
-    with rc1:
-        if st.button("✅ Yes, reset to live defaults"):
+@st.dialog("🔒 Confirm Reset")
+def reset_confirm_dialog():
+    company_name_tmp = safe_get(info, "longName", "shortName", default=ticker_input)
+    st.markdown(f"""
+    <div style='text-align:center; padding:10px 0;'>
+        <div style='font-size:1.5rem; margin-bottom:10px;'>⚠️</div>
+        <div style='font-family:Orbitron,monospace; font-size:0.85rem; color:#ffd60a;
+                    margin-bottom:12px;'>RESET ASSUMPTIONS?</div>
+        <div style='font-size:0.82rem; color:#caf0f8; line-height:1.6;'>
+            This will reset all sliders to<br>
+            <b style='color:#00b4d8;'>{company_name_tmp} ({ticker_input})</b> live defaults.<br>
+            Your custom values will be lost.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.markdown("---")
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("✅ Yes, Reset", use_container_width=True, type="primary"):
             ld2 = st.session_state.live_defaults or HARDCODED_DEFAULTS
             st.session_state._apply_now    = ld2
             st.session_state.lock_values   = False
             st.session_state.pending_reset = False
             st.rerun()
-    with rc2:
-        if st.button("❌ No, keep my values"):
+    with col2:
+        if st.button("❌ Keep My Values", use_container_width=True):
             st.session_state.pending_reset = False
             st.rerun()
+
+if st.session_state.pending_reset:
+    reset_confirm_dialog()
 
 # ── Parse live data ──
 company_name   = safe_get(info,"longName","shortName",default=ticker_input)
@@ -915,8 +938,8 @@ with st.expander("📘 STEP 4 · Enterprise Value → Equity Value → Per Share
         <div style='font-family:Orbitron,monospace;font-size:0.7rem;color:#00b4d8;margin-bottom:10px;'>BRIDGE: ENTERPRISE → EQUITY VALUE</div>
         <table style='width:100%;font-size:0.82rem;border-collapse:collapse;'>
             <tr><td style='color:#caf0f8;padding:5px 0;'>Enterprise Value</td><td style='text-align:right;color:#00b4d8;font-family:Orbitron,monospace;'>{fmt_billions(enterprise_value)}</td></tr>
-            <tr><td style='color:#ff4d6d;padding:5px 0;'>− Total Debt</td><td style='text-align:right;color:#ff4d6d;font-family:Orbitron,monospace;'>({fmt_billions(total_debt)})</td></tr>
-            <tr><td style='color:#00f5a0;padding:5px 0;'>+ Cash &amp; Equivalents</td><td style='text-align:right;color:#00f5a0;font-family:Orbitron,monospace;'>{fmt_billions(total_cash)}</td></tr>
+            <tr><td style='color:#ff4d6d;padding:5px 0;'>− Total Debt<br><span style='font-size:0.68rem;color:#8ab4cc;font-family:Exo 2,sans-serif;'>Exact: ${total_debt:,.0f}</span></td><td style='text-align:right;color:#ff4d6d;font-family:Orbitron,monospace;'>({fmt_billions(total_debt)})</td></tr>
+            <tr><td style='color:#00f5a0;padding:5px 0;'>+ Cash &amp; Equivalents<br><span style='font-size:0.68rem;color:#8ab4cc;font-family:Exo 2,sans-serif;'>Exact: ${total_cash:,.0f}</span></td><td style='text-align:right;color:#00f5a0;font-family:Orbitron,monospace;'>{fmt_billions(total_cash)}</td></tr>
             <tr style='border-top:1px solid rgba(0,180,216,0.3);'>
                 <td style='color:#ffd60a;padding:8px 0;font-weight:700;'>= Equity Value</td>
                 <td style='text-align:right;color:#ffd60a;font-family:Orbitron,monospace;font-weight:700;'>{fmt_billions(equity_value)}</td></tr>
@@ -1061,8 +1084,8 @@ if value_per_share is not None and current_price and current_price > 0:
             <tr style='border-top:1px solid rgba(0,180,216,0.2);'>
                 <td style='padding-top:8px;font-weight:700;'>Enterprise Value</td>
                 <td style='text-align:right;font-family:Orbitron,monospace;color:#ffd60a;padding-top:8px;'>{fmt_billions(enterprise_value)}</td></tr>
-            <tr><td style='color:#ff4d6d;'>− Total Debt</td><td style='text-align:right;font-family:Orbitron,monospace;color:#ff4d6d;'>({fmt_billions(total_debt)})</td></tr>
-            <tr><td style='color:#00f5a0;'>+ Cash &amp; Equivalents</td><td style='text-align:right;font-family:Orbitron,monospace;color:#00f5a0;'>{fmt_billions(total_cash)}</td></tr>
+            <tr><td style='color:#ff4d6d;'>− Total Debt<br><span style='font-size:0.68rem;color:#8ab4cc;'>Exact: ${total_debt:,.0f}</span></td><td style='text-align:right;font-family:Orbitron,monospace;color:#ff4d6d;'>({fmt_billions(total_debt)})</td></tr>
+            <tr><td style='color:#00f5a0;'>+ Cash &amp; Equivalents<br><span style='font-size:0.68rem;color:#8ab4cc;'>Exact: ${total_cash:,.0f}</span></td><td style='text-align:right;font-family:Orbitron,monospace;color:#00f5a0;'>{fmt_billions(total_cash)}</td></tr>
             <tr style='border-top:1px solid rgba(255,214,10,0.3);'>
                 <td style='padding-top:8px;font-weight:700;'>Equity Value</td>
                 <td style='text-align:right;font-family:Orbitron,monospace;color:#ffd60a;padding-top:8px;'>{fmt_billions(equity_value)}</td></tr>
